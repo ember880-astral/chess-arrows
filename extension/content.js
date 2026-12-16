@@ -3478,6 +3478,7 @@
     hintsAllowed: true,
     url: location.href,
     turn: "w",
+    playerColor: "w",
     moveNumber: 1,
     phase: "Waiting for a board",
     fen: new Chess().fen(),
@@ -3665,6 +3666,9 @@
       if (/\bflipped\b|orientation-black|board-black/.test(classes)) return true;
     }
     return false;
+  }
+  function bottomPlayerColor(board) {
+    return isFlipped(board) ? "b" : "w";
   }
   function fenPlacement(pieces) {
     const ranks = [];
@@ -4216,21 +4220,6 @@
     svg.setAttribute("width", "100%");
     svg.setAttribute("height", "100%");
     svg.style.cssText = "display:block;width:100%;height:100%;overflow:visible;";
-    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
-    marker.setAttribute("id", "ca-arrow-tip");
-    marker.setAttribute("viewBox", "0 0 20 20");
-    marker.setAttribute("refX", "17");
-    marker.setAttribute("refY", "10");
-    marker.setAttribute("markerWidth", "20");
-    marker.setAttribute("markerHeight", "20");
-    marker.setAttribute("markerUnits", "userSpaceOnUse");
-    marker.setAttribute("orient", "auto");
-    const tip = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    tip.setAttribute("d", "M 1 1 L 19 10 L 1 19 Q 5 10 1 1 Z");
-    tip.setAttribute("fill", "#27bd78");
-    marker.append(tip);
-    defs.append(marker);
     const fromCircle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     fromCircle.setAttribute("data-role", "origin");
     fromCircle.setAttribute("r", "34");
@@ -4242,9 +4231,12 @@
     path.setAttribute("stroke", "#27bd78");
     path.setAttribute("stroke-width", "12");
     path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("marker-end", "url(#ca-arrow-tip)");
     path.setAttribute("opacity", "0.92");
-    svg.append(defs, fromCircle, path);
+    const arrowhead = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    arrowhead.setAttribute("data-role", "arrowhead");
+    arrowhead.setAttribute("fill", "#27bd78");
+    arrowhead.setAttribute("opacity", "0.98");
+    svg.append(fromCircle, path, arrowhead);
     shadow.append(svg);
     (board.shadowRoot || board).append(overlayHost);
     overlaySvg = svg;
@@ -4258,7 +4250,7 @@
     return { x: (xIndex + 0.5) * 125, y: (yIndex + 0.5) * 125 };
   }
   function updateArrow() {
-    if (!boardElement || !state.arrowsEnabled || !state.hintsAllowed || isRestrictedLiveGame() || practiceModeActive || !state.bestMove) {
+    if (!boardElement || !state.arrowsEnabled || !state.hintsAllowed || isRestrictedLiveGame() || practiceModeActive || state.turn !== bottomPlayerColor(boardElement) || !state.bestMove) {
       clearArrow();
       return;
     }
@@ -4269,9 +4261,27 @@
     if (!from || !to) return clearArrow();
     const origin = overlaySvg.querySelector('[data-role="origin"]');
     const path = overlaySvg.querySelector('[data-role="arrow"]');
+    const arrowhead = overlaySvg.querySelector('[data-role="arrowhead"]');
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const distance = Math.hypot(dx, dy);
+    if (!distance) return clearArrow();
+    const unitX = dx / distance;
+    const unitY = dy / distance;
+    const perpendicularX = -unitY;
+    const perpendicularY = unitX;
+    const headLength = Math.min(54, distance * 0.35);
+    const headWidth = headLength * 0.9;
+    const baseX = to.x - unitX * headLength;
+    const baseY = to.y - unitY * headLength;
+    const leftX = baseX + perpendicularX * headWidth / 2;
+    const leftY = baseY + perpendicularY * headWidth / 2;
+    const rightX = baseX - perpendicularX * headWidth / 2;
+    const rightY = baseY - perpendicularY * headWidth / 2;
     origin.setAttribute("cx", String(from.x));
     origin.setAttribute("cy", String(from.y));
-    path.setAttribute("d", `M ${from.x} ${from.y} L ${to.x} ${to.y}`);
+    path.setAttribute("d", `M ${from.x} ${from.y} L ${baseX} ${baseY}`);
+    arrowhead.setAttribute("d", `M ${to.x} ${to.y} L ${leftX} ${leftY} L ${rightX} ${rightY} Z`);
     overlayHost.style.display = "block";
   }
   function clearArrow() {
@@ -4279,23 +4289,27 @@
   }
   function publicState() {
     const restrictedLiveGame = isRestrictedLiveGame();
+    const playerColor = boardElement ? bottomPlayerColor(boardElement) : state.playerColor;
+    const waitingForMyTurn = state.boardDetected && state.turn !== playerColor;
+    const hideMoveHints = restrictedLiveGame || waitingForMyTurn;
     return {
       boardDetected: state.boardDetected,
       gameDetected: state.gameDetected || restrictedLiveGame,
       hintsAllowed: !restrictedLiveGame && state.hintsAllowed,
       url: location.href,
       turn: state.turn,
+      playerColor,
       moveNumber: state.moveNumber,
       phase: state.phase,
       fen: state.fen,
       pieces: state.pieces,
-      bestMove: restrictedLiveGame ? null : state.bestMove,
-      pv: restrictedLiveGame ? [] : state.pv,
-      scoreType: restrictedLiveGame ? null : state.scoreType,
-      score: restrictedLiveGame ? null : state.score,
-      depth: restrictedLiveGame ? 0 : state.depth,
-      engineStatus: restrictedLiveGame ? "paused" : state.engineStatus,
-      engineMessage: restrictedLiveGame ? null : state.engineMessage || null,
+      bestMove: hideMoveHints ? null : state.bestMove,
+      pv: hideMoveHints ? [] : state.pv,
+      scoreType: hideMoveHints ? null : state.scoreType,
+      score: hideMoveHints ? null : state.score,
+      depth: hideMoveHints ? 0 : state.depth,
+      engineStatus: restrictedLiveGame ? "paused" : waitingForMyTurn ? "waiting-turn" : state.engineStatus,
+      engineMessage: restrictedLiveGame || waitingForMyTurn ? null : state.engineMessage || null,
       arrowsEnabled: settings.arrowsEnabled,
       lastMove: state.lastMove,
       brilliant: restrictedLiveGame ? { status: "waiting" } : state.brilliant,
@@ -4372,6 +4386,7 @@
       state.boardDetected = false;
       state.gameDetected = false;
       state.turn = "w";
+      state.playerColor = "w";
       state.moveNumber = 1;
       state.phase = "Waiting for a board";
       state.fen = new Chess().fen();
@@ -4400,6 +4415,7 @@
       state.hintsAllowed = !isRestrictedLiveGame();
       state.url = location.href;
       state.turn = "w";
+      state.playerColor = "w";
       state.moveNumber = 1;
       state.phase = "Waiting for a board";
       state.fen = new Chess().fen();
@@ -4425,6 +4441,7 @@
     const signature = positionSignature(pieces);
     const sameBoard = state.boardDetected && state.fen && signature === positionSignature(state.pieces);
     const previousHintsAllowed = state.hintsAllowed;
+    const previousPlayerColor = state.playerColor;
     const previousUrl = state.url;
     const position = buildPosition(board, pieces, signature);
     const fenChanged = position.fen !== state.fen;
@@ -4433,6 +4450,7 @@
     state.hintsAllowed = !isRestrictedLiveGame();
     state.url = location.href;
     state.turn = position.turn;
+    state.playerColor = bottomPlayerColor(board);
     state.moveNumber = position.moveNumber;
     state.phase = position.phase;
     state.fen = position.fen;
@@ -4462,7 +4480,7 @@
     } else {
       updateArrow();
     }
-    if (fenChanged || !sameBoard || previousHintsAllowed !== state.hintsAllowed || previousUrl !== state.url) publishState();
+    if (fenChanged || !sameBoard || previousHintsAllowed !== state.hintsAllowed || previousPlayerColor !== state.playerColor || previousUrl !== state.url) publishState();
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "ca:get-state") {

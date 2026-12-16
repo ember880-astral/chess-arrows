@@ -15,7 +15,7 @@ The arrow toggle in the popup controls the overlay. The Stockfish Lite single-th
 
 - Supports Chess.com coach, study, analysis, and practice board layouts, including the hydrated `#board-layout-pieces` layer.
 - Progressive best-move arrows appear from an early Stockfish line and refine as the selected-depth search completes; the in-popup depth slider defaults to 11.
-- Turn detection uses the board FEN and Chess.com turn/status indicators; hints pause on online live and daily game routes.
+- Turn detection uses the board FEN and Chess.com turn/status indicators; board arrows and move hints are shown only when the bottom-oriented side is to move. Hints remain paused on online live and daily game routes.
 - Move Lab: choose a legal move first, then review its quality and the engine’s top alternative. It is available on study/practice boards, pauses on live and daily games, and never plays the move on the site.
 - Three interactive stalemate puzzles to practice saving drawn positions.
 - Brilliant Radar: tracks moves from the starting position, checks quiet material offers, and marks a candidate when the engine also chooses it as best. This is an educational heuristic, not Chess.com's official review label.

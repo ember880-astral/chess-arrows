@@ -30,6 +30,7 @@ function emptyState() {
     gameDetected: false,
     hintsAllowed: true,
     turn: "w",
+    playerColor: "w",
     moveNumber: 1,
     phase: "Waiting for a board",
     fen: new Chess().fen(),
@@ -53,6 +54,7 @@ function demoState() {
     gameDetected: false,
     hintsAllowed: true,
     turn: "b",
+    playerColor: "b",
     moveNumber: 1,
     phase: "Opening",
     fen: START_FEN,
@@ -259,6 +261,7 @@ function renderHome() {
   if (depthValue) depthValue.textContent = String(settings.depth);
   const boardElement = document.getElementById("mini-board");
   renderMiniBoard(boardElement, currentState.fen, currentState.turn, {
+    orientation: currentState.playerColor || currentState.turn,
     move: currentState.bestMove,
     showArrow: Boolean(settings.arrowsEnabled && currentState.hintsAllowed !== false && currentState.bestMove),
     interactive: false,
@@ -273,6 +276,9 @@ function renderHome() {
   } else if (currentState.hintsAllowed === false) {
     moveCaption.textContent = "Move hints are paused during live Chess.com games.";
     engineLabel.textContent = "STUDY MODE ONLY";
+  } else if (currentState.engineStatus === "waiting-turn") {
+    moveCaption.textContent = "Opponent to move · arrows are for your bottom side only";
+    engineLabel.textContent = "WAITING FOR YOUR TURN";
   } else if (currentState.engineStatus === "loading") {
     const sideToMove = currentState.turn === "w" ? "White to move" : "Black to move";
     moveCaption.textContent = `${sideToMove} · Stockfish is reading the position…`;
@@ -296,7 +302,9 @@ function renderHome() {
   document.getElementById("depth-label").textContent = `DEPTH ${currentState.depth || "—"}`;
   document.getElementById("pv-text").textContent = currentState.hintsAllowed === false
     ? "Open an analysis board to study engine lines."
-    : (formatPrincipalVariation(currentState) || "Open a Chess.com board to start.");
+    : currentState.engineStatus === "waiting-turn"
+      ? "An engine arrow will appear when your side at the bottom is to move."
+      : (formatPrincipalVariation(currentState) || "Open a Chess.com board to start.");
   document.getElementById("draw-progress").textContent = `${solvedPuzzles.length} / ${DRAW_PUZZLES.length}`;
 
   const brilliant = currentState.brilliant || {};
@@ -350,7 +358,7 @@ function formatPrincipalVariation(position) {
 
 function renderMiniBoard(container, fen, turn, options = {}) {
   if (!container) return;
-  const { interactive = false, onSquareClick, selected = null, move = null, showArrow = false } = options;
+  const { interactive = false, onSquareClick, selected = null, move = null, showArrow = false, orientation = turn } = options;
   let game;
   try {
     game = new Chess(fen || new Chess().fen());
@@ -361,7 +369,7 @@ function renderMiniBoard(container, fen, turn, options = {}) {
   container.querySelectorAll(".board-square").forEach((square) => square.remove());
   const arrow = container.querySelector(".mini-arrow");
   if (arrow) arrow.classList.toggle("is-hidden", !showArrow || !move);
-  const flipped = turn === "b";
+  const flipped = orientation === "b";
   const board = game.board();
 
   for (let row = 0; row < 8; row += 1) {
@@ -456,6 +464,7 @@ function renderPractice() {
 
   if (!practiceGame) initializePracticePosition();
   renderMiniBoard(document.getElementById("practice-board"), currentState.fen, currentState.turn, {
+    orientation: currentState.playerColor || currentState.turn,
     interactive: true,
     selected: selectedPracticeSquare,
     move: selectedPracticeMove,
