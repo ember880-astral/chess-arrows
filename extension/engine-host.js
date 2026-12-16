@@ -104,6 +104,21 @@ function captureInfo(line) {
     score: scoreMatch ? Number(scoreMatch[2]) : activeRequest.info.score,
     pv: pvMatch ? pvMatch[1].trim().split(/\s+/) : activeRequest.info.pv,
   };
+
+  const bestMove = activeRequest.info.pv?.[0];
+  if (bestMove && depth >= 2 && depth > (activeRequest.lastProgressDepth || 0)) {
+    activeRequest.lastProgressDepth = depth;
+    notifyBackground({
+      type: "ca:engine-progress",
+      tabId: activeRequest.tabId,
+      requestId: activeRequest.requestId,
+      bestMove,
+      depth,
+      scoreType: activeRequest.info.scoreType,
+      score: activeRequest.info.score,
+      pv: activeRequest.info.pv,
+    });
+  }
 }
 
 function takePendingRequest() {

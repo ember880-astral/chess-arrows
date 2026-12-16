@@ -3745,7 +3745,8 @@
       moveCaption.textContent = "Move hints are paused during live Chess.com games.";
       engineLabel.textContent = "STUDY MODE ONLY";
     } else if (currentState.engineStatus === "loading") {
-      moveCaption.textContent = "Stockfish is reading the position\u2026";
+      const sideToMove = currentState.turn === "w" ? "White to move" : "Black to move";
+      moveCaption.textContent = `${sideToMove} \xB7 Stockfish is reading the position\u2026`;
       engineLabel.textContent = "ANALYZING";
       pill.classList.add("is-loading");
       if (!isDemo) connectionLabel.textContent = "ENGINE THINKING";

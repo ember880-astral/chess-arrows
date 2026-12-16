@@ -13,8 +13,9 @@ The arrow toggle in the popup controls the overlay. The Stockfish Lite single-th
 
 ## Features
 
-- Best-move arrow and principal variation for a detected study or practice position.
-- Local Stockfish analysis with an in-popup depth slider (default depth 11); hints pause on Chess.com online live and daily game routes.
+- Supports Chess.com coach, study, analysis, and practice board layouts, including the hydrated `#board-layout-pieces` layer.
+- Progressive best-move arrows appear from an early Stockfish line and refine as the selected-depth search completes; the in-popup depth slider defaults to 11.
+- Turn detection uses the board FEN and Chess.com turn/status indicators; hints pause on online live and daily game routes.
 - Move Lab: choose a legal move first, then review its quality and the engine’s top alternative. It is available on study/practice boards, pauses on live and daily games, and never plays the move on the site.
 - Three interactive stalemate puzzles to practice saving drawn positions.
 - Brilliant Radar: tracks moves from the starting position, checks quiet material offers, and marks a candidate when the engine also chooses it as best. This is an educational heuristic, not Chess.com's official review label.
@@ -24,7 +25,7 @@ The arrow toggle in the popup controls the overlay. The Stockfish Lite single-th
 
 ## Local preview and tests
 
-- `npm test` validates every Draw Lab solution with `chess.js`.
+- `npm test` validates Draw Lab solutions and simulates Chess.com board hydration, turn detection, progressive arrows, and live-route gating.
 - `npm run preview` serves the popup at port 4173 so the interface can be previewed in a browser. Outside Chrome, it uses a sample position and labels itself preview mode.
 
 ## Engine licensing
