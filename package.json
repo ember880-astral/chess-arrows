@@ -1,0 +1,16 @@
+{
+  "name": "chess-arrows",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local chess study coach for Chess.com with move arrows, draw puzzles, and a brilliant-move radar.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "preview": "python3 -m http.server 4173 --bind 0.0.0.0 --directory extension"
+  },
+  "devDependencies": {
+    "chess.js": "^1.4.0",
+    "esbuild": "^0.28.2"
+  }
+}
