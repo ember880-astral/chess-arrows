@@ -33,14 +33,15 @@ function chessComPieces(fen) {
   return nodes.join("");
 }
 
-function createContentPage({ fen, pathname = "/play/coach", showFen = true, status = "", hydrated = true }) {
+function createContentPage({ fen, pathname = "/play/coach", showFen = true, status = "", hydrated = true, flipped = false }) {
   const fenAttribute = showFen ? `data-fen="${fen}"` : "";
   const statusMarkup = status ? `<div role="status">${status}</div>` : "";
   const pieceMarkup = hydrated ? chessComPieces(fen) : "";
+  const orientationClass = flipped ? "flipped" : "";
   const html = `
     <main>
       ${statusMarkup}
-      <div id="board-layout-chessboard" ${fenAttribute}>
+      <div id="board-layout-chessboard" class="${orientationClass}" ${fenAttribute}>
         <div id="board" style="display: none"></div>
         <div id="board-layout-pieces">${pieceMarkup}</div>
       </div>
@@ -80,11 +81,12 @@ function createContentPage({ fen, pathname = "/play/coach", showFen = true, stat
 
 test("detects the hydrated Chess.com coach board and draws a fast engine-progress arrow", () => {
   const fen = "4k3/8/8/8/8/8/2Q5/4K3 b - - 0 1";
-  const page = createContentPage({ fen });
+  const page = createContentPage({ fen, flipped: true });
   const state = page.states.at(-1);
 
   assert.equal(state?.boardDetected, true);
   assert.equal(state?.turn, "b");
+  assert.equal(state?.playerColor, "b");
   assert.equal(state?.hintsAllowed, true);
   const request = page.messages.find((message) => message.type === "ca:analyze");
   assert.ok(request, "a local analysis should start on /play/coach");
@@ -102,8 +104,32 @@ test("detects the hydrated Chess.com coach board and draws a fast engine-progres
   const overlay = page.window.document.querySelector("#board-layout-pieces > div[aria-hidden='true']");
   assert.ok(overlay, "the extension should attach an overlay to the visible piece layer");
   assert.equal(overlay.style.display, "block");
-  assert.equal(overlay.shadowRoot.querySelector('[data-role="arrow"]').getAttribute("d"), "M 562.5 62.5 L 687.5 62.5");
+  assert.equal(overlay.shadowRoot.querySelector('[data-role="arrow"]').getAttribute("d"), "M 437.5 937.5 L 356.25 937.5");
+  const arrowhead = overlay.shadowRoot.querySelector('[data-role="arrowhead"]');
+  assert.ok(arrowhead.getAttribute("d").startsWith("M 312.5 937.5 L "), "the arrowhead should point at the destination square");
   assert.equal(page.states.at(-1).turn, "b");
+  page.dom.window.close();
+});
+
+test("hides the move hint when the side to move is not the bottom player's side", () => {
+  const fen = "4k3/8/8/8/8/8/2Q5/4K3 b - - 0 1";
+  const page = createContentPage({ fen });
+  const request = page.messages.find((message) => message.type === "ca:analyze");
+  page.listeners[0]({
+    type: "ca:engine-progress",
+    requestId: request.requestId,
+    bestMove: "e8f8",
+    depth: 3,
+    pv: ["e8f8"],
+  }, {}, () => {});
+
+  const state = page.states.at(-1);
+  const overlay = page.window.document.querySelector("#board-layout-pieces > div[aria-hidden='true']");
+  assert.equal(state.playerColor, "w");
+  assert.equal(state.turn, "b");
+  assert.equal(state.bestMove, null);
+  assert.equal(state.engineStatus, "waiting-turn");
+  assert.equal(overlay.style.display, "none");
   page.dom.window.close();
 });
 
