@@ -23,6 +23,12 @@ function sendToTab(tabId, message) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.target === "ca-background" && message.type === "ca:engine-progress") {
+    const { target, ...progress } = message;
+    sendToTab(message.tabId, progress);
+    return false;
+  }
+
   if (message?.target === "ca-background" && message.type === "ca:engine-result") {
     const { target, ...result } = message;
     sendToTab(message.tabId, result);

@@ -96,6 +96,20 @@ function deepQueryAll(root, selector) {
   return Array.from(found);
 }
 
+function composedParent(element) {
+  return element?.parentElement || element?.getRootNode?.().host || null;
+}
+
+function chessboardLayout(element) {
+  let current = element;
+  while (current) {
+    const layout = current.closest?.("#board-layout-chessboard, .board-layout-chessboard");
+    if (layout) return layout;
+    current = current.getRootNode?.().host || null;
+  }
+  return null;
+}
+
 function squareFromNode(node, board) {
   const classes = node.classList ? Array.from(node.classList) : [];
   const squareClass = classes.find((name) => /^square-[1-8][1-8]$/.test(name));
@@ -121,8 +135,53 @@ function squareFromNode(node, board) {
   return `${FILES[file]}${rank}`;
 }
 
-function readBoardPieces(board) {
-  const nodes = deepQueryAll(board, ".piece, [data-piece], [class*='piece']");
+const PIECE_SELECTOR = ".piece, [data-piece], [class*='piece']";
+const BOARD_SELECTOR = "wc-chess-board, chess-board, cg-board, #board, #board-layout-pieces, #board-layout-chessboard, .board, [data-board], [class*='chessboard']";
+
+function visibleSquare(element) {
+  if (!element?.getBoundingClientRect) return false;
+  const rect = element.getBoundingClientRect();
+  if (rect.width < 100 || rect.height < 100) return false;
+  for (let current = element; current; current = composedParent(current)) {
+    const style = getComputedStyle(current);
+    if (style.display === "none" || style.visibility === "hidden" || (style.opacity !== "" && Number(style.opacity) === 0)) return false;
+  }
+  return true;
+}
+
+function firstDeepMatch(root, selector) {
+  return deepQueryAll(root, selector)[0] || null;
+}
+
+function boardSurfaceFor(element, layout) {
+  const scope = layout || element;
+  const board = element.id === "board" ? element : firstDeepMatch(scope, "#board");
+  const pieceLayer = element.id === "board-layout-pieces" ? element : firstDeepMatch(scope, "#board-layout-pieces");
+  const chessboard = element.matches?.("wc-chess-board, chess-board, cg-board")
+    ? element
+    : firstDeepMatch(scope, "wc-chess-board, chess-board, cg-board");
+  const candidates = Array.from(new Set([board, chessboard, pieceLayer, element].filter(Boolean)));
+  const scored = candidates.map((candidate) => {
+    const rect = candidate.getBoundingClientRect();
+    const fit = Math.abs(rect.width - rect.height) / Math.max(rect.width, rect.height, 1);
+    const visible = visibleSquare(candidate);
+    const id = candidate.id || "";
+    const semantic = id === "board" ? 500 : id === "board-layout-pieces" ? 450 : /^(wc-chess-board|chess-board|cg-board)$/i.test(candidate.localName || "") ? 450 : 0;
+    const shape = fit < 0.08 ? 200 : fit < 0.2 ? 100 : 0;
+    return { candidate, visible, score: (visible ? 1000 : 0) + semantic + shape + Math.min(rect.width * rect.height / 10000, 100) };
+  }).filter((item) => item.visible).sort((a, b) => b.score - a.score);
+  return scored[0]?.candidate || null;
+}
+
+function readBoardPieces(board, searchRoot = board) {
+  const layout = chessboardLayout(board) || chessboardLayout(searchRoot);
+  const roots = new Set([board, searchRoot, layout]);
+  const nodes = new Set();
+  for (const root of roots) {
+    if (!root) continue;
+    for (const node of deepQueryAll(root, PIECE_SELECTOR)) nodes.add(node);
+  }
+
   const pieces = {};
   for (const node of nodes) {
     const piece = parsePieceToken(node);
@@ -134,32 +193,47 @@ function readBoardPieces(board) {
 }
 
 function findBoard() {
-  const selector = "wc-chess-board, chess-board, cg-board, .board, [data-board], [class*='chessboard']";
-  let candidates = Array.from(document.querySelectorAll(selector));
+  const matches = deepQueryAll(document, `${BOARD_SELECTOR}, ${PIECE_SELECTOR}`);
+  const candidates = new Set(matches.filter((element) => element.matches?.(BOARD_SELECTOR)));
+  const groups = new Set();
 
-  if (!candidates.length) {
-    const piece = document.querySelector(".piece, [data-piece], [class*='piece']");
-    let ancestor = piece?.parentElement;
-    for (let depth = 0; ancestor && depth < 6; depth += 1, ancestor = ancestor.parentElement) {
-      candidates.push(ancestor);
+  for (const candidate of candidates) {
+    const layout = chessboardLayout(candidate);
+    groups.add(layout || candidate);
+  }
+  for (const piece of matches.filter((element) => element.matches?.(PIECE_SELECTOR))) {
+    let ancestor = piece;
+    for (let depth = 0; ancestor && depth < 7; depth += 1, ancestor = composedParent(ancestor)) {
+      const layout = chessboardLayout(ancestor);
+      if (layout) {
+        groups.add(layout);
+        break;
+      }
+      if (ancestor.matches?.(BOARD_SELECTOR)) groups.add(ancestor);
     }
   }
 
-  const scored = candidates
-    .map((element) => {
-      const rect = element.getBoundingClientRect();
-      const pieces = readBoardPieces(element);
-      return { element, pieces, area: rect.width * rect.height, visible: rect.width >= 100 && rect.height >= 100 };
-    })
-    .filter((item) => item.visible && Object.keys(item.pieces).length >= 2 && item.pieces.K && item.pieces.k)
-    .sort((a, b) => b.area - a.area);
-
+  const scored = [];
+  const visitedSurfaces = new Set();
+  for (const group of groups) {
+    const layout = group.matches?.("#board-layout-chessboard, .board-layout-chessboard") ? group : chessboardLayout(group);
+    const surface = boardSurfaceFor(group, layout);
+    if (!surface || visitedSurfaces.has(surface)) continue;
+    visitedSurfaces.add(surface);
+    const rect = surface.getBoundingClientRect();
+    const pieces = readBoardPieces(surface, layout || group);
+    const pieceValues = Object.values(pieces);
+    if (pieceValues.length < 2 || !pieceValues.includes("K") || !pieceValues.includes("k")) continue;
+    const score = (surface.id === "board" ? 10000 : 0) + Math.min(rect.width * rect.height / 10000, 100);
+    scored.push({ element: surface, pieces, area: rect.width * rect.height, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
   return scored[0] || null;
 }
 
 function isFlipped(board) {
   let current = board;
-  for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
+  for (let depth = 0; current && depth < 8; depth += 1, current = composedParent(current)) {
     const classes = String(current.className?.baseVal || current.className || "").toLowerCase();
     if (/\bflipped\b|orientation-black|board-black/.test(classes)) return true;
   }
@@ -205,28 +279,51 @@ function chessPiecesFromFen(fen) {
 }
 
 function readPositionFenFromPage(board, pieces) {
+  const expected = positionSignature(pieces);
   let node = board;
-  for (let depth = 0; node && depth < 5; depth += 1, node = node.parentElement) {
+  for (let depth = 0; node && depth < 9; depth += 1, node = composedParent(node)) {
     for (const name of ["data-fen", "fen", "data-position", "position"]) {
       const value = node.getAttribute?.(name);
       if (!value || value.length > 180) continue;
       const fen = value.trim();
       const fenPieces = chessPiecesFromFen(fen);
-      if (fenPieces && positionSignature(fenPieces) === positionSignature(pieces)) return fen;
+      if (fenPieces && positionSignature(fenPieces) === expected) return fen;
     }
   }
   return null;
 }
 
+function sideFromValue(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (/^(?:w|white|light)$/.test(normalized)) return "w";
+  if (/^(?:b|black|dark)$/.test(normalized)) return "b";
+  return null;
+}
+
+function sideFromTurnText(text) {
+  const match = String(text || "").match(/\b(white|black)(?:['’]s)?\s+(?:to\s+move|to\s+play|moves?|turn)\b|\b(?:turn|move)\s*[:—-]\s*(white|black)\b/i);
+  const side = match?.[1] || match?.[2];
+  return side ? side.toLowerCase() === "white" ? "w" : "b" : null;
+}
+
 function activeClockColor(board) {
-  const selector = '[class*="turn"], [class*="active"], [data-turn="active"], [aria-current="true"]';
-  const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 250);
+  const selector = '[class*="turn"], [class*="clock"], [data-turn], [aria-current="true"]';
+  const nodes = deepQueryAll(document, selector).slice(0, 500);
   for (const node of nodes) {
     const classes = String(node.className?.baseVal || node.className || "").toLowerCase();
-    if (!/clock-player-turn|player-turn|to-move|active-clock|data-turn/.test(classes) && node.getAttribute("data-turn") !== "active") continue;
+    const dataTurn = node.getAttribute("data-turn");
+    const active = /clock-player-turn|player-turn|to-move|active-clock|turn-active/.test(classes)
+      || dataTurn === "active"
+      || Boolean(sideFromValue(dataTurn))
+      || node.getAttribute("aria-current") === "true";
+    if (!active) continue;
+
+    const directTurn = sideFromValue(dataTurn);
+    if (directTurn) return directTurn;
+
     let scope = node;
-    for (let depth = 0; scope && depth < 5; depth += 1, scope = scope.parentElement) {
-      const context = `${scope.getAttribute?.("data-color") || ""} ${scope.getAttribute?.("data-side") || ""} ${scope.className?.baseVal || scope.className || ""}`.toLowerCase();
+    for (let depth = 0; scope && depth < 6; depth += 1, scope = composedParent(scope)) {
+      const context = `${scope.getAttribute?.("data-color") || ""} ${scope.getAttribute?.("data-side") || ""} ${scope.getAttribute?.("data-player-color") || ""} ${scope.className?.baseVal || scope.className || ""}`.toLowerCase();
       if (/\bwhite\b|clock-white|player-white/.test(context)) return "w";
       if (/\bblack\b|clock-black|player-black/.test(context)) return "b";
       if (/player-bottom/.test(context)) return isFlipped(board) ? "b" : "w";
@@ -237,19 +334,37 @@ function activeClockColor(board) {
 }
 
 function detectTurn(board, pieces) {
-  const statusText = (document.body?.innerText || "").slice(-8000);
-  const explicitTurn = statusText.match(/\b(white|black)\s+(?:to\s+move|moves)\b/i);
-  if (explicitTurn) return explicitTurn[1].toLowerCase() === "white" ? "w" : "b";
+  let node = board;
+  for (let depth = 0; node && depth < 9; depth += 1, node = composedParent(node)) {
+    for (const name of ["data-turn", "data-to-move", "data-side-to-move", "side-to-move", "turn"]) {
+      const side = sideFromValue(node.getAttribute?.(name));
+      if (side) return side;
+    }
+  }
 
   const clockColor = activeClockColor(board);
   if (clockColor) return clockColor;
 
-  const active = document.querySelector("[data-turn='white'], [data-turn='black']");
-  if (active?.getAttribute("data-turn")) return active.getAttribute("data-turn")[0].toLowerCase();
+  const statusNodes = deepQueryAll(document, '[aria-live], [role="status"], [aria-label], [class*="turn"], [data-turn], [data-to-move], [data-side-to-move]').slice(0, 300);
+  for (const status of statusNodes) {
+    const attributeSide = sideFromValue(status.getAttribute?.("data-turn") || status.getAttribute?.("data-to-move") || status.getAttribute?.("data-side-to-move"));
+    if (attributeSide) return attributeSide;
+    const side = sideFromTurnText(`${status.getAttribute?.("aria-label") || ""} ${status.textContent || ""}`);
+    if (side) return side;
+  }
+  const bodyTurn = sideFromTurnText(document.body?.innerText || "");
+  if (bodyTurn) return bodyTurn;
 
-  const moveNumberText = document.querySelectorAll("[data-ply], .move-text-component, [data-san]");
-  if (moveNumberText.length) return moveNumberText.length % 2 ? "b" : "w";
+  const plyNodes = deepQueryAll(document, "[data-ply]");
+  const plyValues = Array.from(new Set(plyNodes
+    .map((item) => Number(item.getAttribute("data-ply")))
+    .filter((value) => Number.isInteger(value) && value >= 0)));
+  if (plyValues.length) return plyValues.length % 2 ? "b" : "w";
 
+  const moveNodes = deepQueryAll(document, ".move-text-component, .move-list-row, [data-san], [data-uci]");
+  if (moveNodes.length) return moveTokensFromNodes(".move-text-component, .move-list-row, [data-san], [data-uci]").length % 2 ? "b" : "w";
+
+  if (state.boardDetected && positionSignature(pieces) === positionSignature(state.pieces)) return state.turn;
   return "w";
 }
 
@@ -270,7 +385,7 @@ function guessFullmoveNumber() {
   if (state.boardDetected && Number(state.moveNumber) > 1) return Number(state.moveNumber);
   const sanPlyCount = moveTokensFromNodes(".move-text-component").length;
   if (sanPlyCount) return Math.max(1, Math.floor(sanPlyCount / 2) + 1);
-  const plyValues = Array.from(document.querySelectorAll("[data-ply]"))
+  const plyValues = deepQueryAll(document, "[data-ply]")
     .map((node) => Number(node.getAttribute("data-ply")))
     .filter(Number.isFinite);
   if (plyValues.length) return Math.max(1, Math.floor(Math.max(...plyValues) / 2) + 1);
@@ -291,7 +406,7 @@ function fallbackFen(board, pieces) {
 }
 
 function moveTokensFromNodes(selector) {
-  const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 500);
+  const nodes = deepQueryAll(document, selector).slice(0, 500);
   const tokens = [];
   for (const node of nodes) {
     const uci = node.getAttribute("data-uci") || node.getAttribute("data-move-uci");
@@ -398,8 +513,23 @@ function isRestrictedLiveGame() {
 }
 
 function buildPosition(board, pieces, signature) {
+  const pageFen = readPositionFenFromPage(board, pieces);
+  let pageGame = null;
+  if (pageFen) {
+    try {
+      pageGame = new Chess(pageFen);
+    } catch {
+      pageGame = null;
+    }
+  }
+
   if (signature === START_SIGNATURE && (!trackerKnown || chessSignature(trackedGame) !== START_SIGNATURE)) {
-    trackedGame = new Chess();
+    const initialFen = pageFen || fallbackFen(board, pieces);
+    try {
+      trackedGame = new Chess(initialFen);
+    } catch {
+      trackedGame = new Chess();
+    }
     trackerKnown = true;
     state.lastMove = null;
     state.brilliant = { status: "waiting" };
@@ -412,6 +542,9 @@ function buildPosition(board, pieces, signature) {
       trackedGame = restored.game;
       trackerKnown = true;
       newMove = restored.lastStep;
+    } else if (pageGame) {
+      trackedGame = pageGame;
+      trackerKnown = true;
     }
   }
 
@@ -421,13 +554,22 @@ function buildPosition(board, pieces, signature) {
       trackedGame = found.game;
       const lastStep = found.path[found.path.length - 1];
       newMove = { beforeFen: lastStep.beforeFen, move: lastStep.move, plies: found.path.length };
+    } else if (pageGame) {
+      trackedGame = pageGame;
     } else {
       trackerKnown = false;
     }
   }
 
-  let fen = readPositionFenFromPage(board, pieces);
-  if (trackerKnown && chessSignature(trackedGame) === signature) fen = trackedGame.fen();
+  if (pageGame && signature === chessSignature(trackedGame) && pageGame.fen() !== trackedGame.fen()) {
+    trackedGame = pageGame;
+  } else if (!pageGame && trackerKnown && signature === chessSignature(trackedGame)) {
+    const hintedGame = new Chess(fallbackFen(board, pieces));
+    if (hintedGame.turn() !== trackedGame.turn()) trackedGame = hintedGame;
+  }
+
+  let fen = pageFen;
+  if (trackerKnown && chessSignature(trackedGame) === signature) fen = pageFen || trackedGame.fen();
   if (!fen) fen = fallbackFen(board, pieces);
 
   let positionGame;
@@ -530,6 +672,29 @@ function analyzeCurrentPosition(fen) {
     state.engineStatus = "error";
     publishState();
   });
+}
+
+function handleEngineProgress(message) {
+  if (message.requestId !== currentRequestId || !state.hintsAllowed || isRestrictedLiveGame()) return;
+  const request = requests.get(message.requestId);
+  if (!request || request.purpose !== "position") return;
+  const move = uciToSan(request.fen, message.bestMove);
+  if (!move) return;
+
+  state.bestMove = {
+    san: move.san,
+    uci: `${move.from}${move.to}${move.promotion || ""}`,
+    from: move.from,
+    to: move.to,
+    promotion: move.promotion || null,
+  };
+  state.pv = Array.isArray(message.pv) ? message.pv : [];
+  state.scoreType = message.scoreType || null;
+  state.score = typeof message.score === "number" ? message.score : null;
+  state.depth = Number(message.depth) || 0;
+  state.engineStatus = "loading";
+  updateArrow();
+  publishState();
 }
 
 function handleEngineResult(message) {
@@ -728,7 +893,7 @@ function ensureOverlay(board) {
 
   svg.append(defs, fromCircle, path);
   shadow.append(svg);
-  board.append(overlayHost);
+  (board.shadowRoot || board).append(overlayHost);
   overlaySvg = svg;
 }
 
@@ -796,7 +961,7 @@ function publishState() {
 }
 
 let scanTimer = null;
-function scheduleScan(delay = 180) {
+function scheduleScan(delay = 75) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(scanBoard, delay);
 }
@@ -852,6 +1017,39 @@ function startPracticeReview(message, sendResponse) {
 }
 
 function scanBoard() {
+  let previousPathname = null;
+  try {
+    previousPathname = new URL(state.url).pathname;
+  } catch {
+    previousPathname = null;
+  }
+  const routeChanged = Boolean(previousPathname && previousPathname !== location.pathname);
+  if (routeChanged) {
+    trackerKnown = false;
+    trackedGame = new Chess();
+    state.boardDetected = false;
+    state.gameDetected = false;
+    state.turn = "w";
+    state.moveNumber = 1;
+    state.phase = "Waiting for a board";
+    state.fen = new Chess().fen();
+    state.pieces = {};
+    state.bestMove = null;
+    state.pv = [];
+    state.scoreType = null;
+    state.score = null;
+    state.depth = 0;
+    state.engineStatus = "idle";
+    state.lastMove = null;
+    state.brilliant = { status: "waiting" };
+    state.practiceResult = null;
+    currentRequestId = null;
+    currentPracticeRequestId = null;
+    pendingSacrificeCheck = null;
+    clearArrow();
+    observedPathname = location.pathname;
+  }
+
   const found = findBoard();
   if (!found) {
     const wasDetected = state.boardDetected;
@@ -878,7 +1076,7 @@ function scanBoard() {
     pendingSacrificeCheck = null;
     boardElement = null;
     clearArrow();
-    if (wasDetected || wasAllowed !== state.hintsAllowed) publishState();
+    if (wasDetected || routeChanged || wasAllowed !== state.hintsAllowed) publishState();
     return;
   }
 
@@ -983,6 +1181,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
+  if (message?.type === "ca:engine-progress") {
+    handleEngineProgress(message);
+    return false;
+  }
+
   if (message?.type === "ca:engine-result") {
     handleEngineResult(message);
     return false;
@@ -1004,24 +1207,25 @@ chrome.storage.local.get(DEFAULT_SETTINGS, (stored) => {
   state.arrowsEnabled = settings.arrowsEnabled;
 
   const observer = new MutationObserver((mutations) => {
-    if (mutations.some((mutation) => mutation.type === "attributes" || mutation.addedNodes.length || mutation.removedNodes.length)) {
+    if (mutations.some((mutation) => mutation.type === "attributes" || mutation.type === "characterData" || mutation.addedNodes.length || mutation.removedNodes.length)) {
       scheduleScan();
     }
   });
   observer.observe(document.documentElement, {
     subtree: true,
     childList: true,
+    characterData: true,
     attributes: true,
-    attributeFilter: ["class", "style", "data-piece", "data-square", "data-fen", "fen", "data-position"],
+    attributeFilter: ["class", "style", "data-piece", "data-square", "data-fen", "fen", "data-position", "position", "data-turn", "data-to-move", "data-side-to-move", "data-ply", "data-san", "aria-label", "aria-current"],
   });
 
-  window.addEventListener("popstate", () => scheduleScan(300));
-  window.addEventListener("hashchange", () => scheduleScan(300));
+  window.addEventListener("popstate", () => scheduleScan(75));
+  window.addEventListener("hashchange", () => scheduleScan(75));
   window.setInterval(() => {
     if (location.pathname !== observedPathname) {
       observedPathname = location.pathname;
       scheduleScan(0);
     }
-  }, 1000);
+  }, 500);
   scanBoard();
 });
